@@ -3392,7 +3392,28 @@ where
     /// Register topics to ensure metrics are recorded correctly for these topics.
     pub fn register_topics_for_metrics(&mut self, topics: Vec<TopicHash>) {
         if let Some(metrics) = &mut self.metrics {
-            metrics.register_allowed_topics(topics);
+            for topic_hash in topics {
+                let already_registered = metrics.register_allowed_topic(topic_hash.clone());
+                if !already_registered
+                    && let Some(peers) = self.mesh.get(&topic_hash)
+                {
+                    metrics.joined(&topic_hash);
+                    #[cfg(not(feature = "partial-messages"))]
+                    {
+                        metrics.set_mesh_peers(&topic_hash, peers.len(), false);
+                    }
+                    #[cfg(feature = "partial-messages")]
+                    {
+                        let (partial, full): (Vec<PeerId>, Vec<PeerId>) =
+                            peers.iter().partition(|peer_id| {
+                                self.partial_messages_extension
+                                    .supports_partial(peer_id, &topic_hash)
+                            });
+                        metrics.set_mesh_peers(&topic_hash, partial.len(), true);
+                        metrics.set_mesh_peers(&topic_hash, full.len(), false);
+                    }
+                }
+            }
         }
     }
 }
