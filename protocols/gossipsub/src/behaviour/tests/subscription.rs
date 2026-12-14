@@ -560,3 +560,77 @@ fn test_subscription_public_api() {
         "Expected all_peers to contain all peers."
     );
 }
+
+#[cfg(feature = "metrics")]
+#[test]
+fn register_topics_for_metrics_after_subscribe_past_max_topics() {
+    use prometheus_client::registry::Registry;
+
+    let mut registry = Registry::default();
+    let cfg = crate::ConfigBuilder::default()
+        .validation_mode(crate::ValidationMode::Anonymous)
+        .build()
+        .unwrap();
+    let mut gs: crate::Behaviour =
+        crate::Behaviour::new(crate::MessageAuthenticity::Anonymous, cfg)
+            .unwrap()
+            .with_metrics(
+                &mut registry,
+                crate::MetricsConfig {
+                    max_topics: 1,
+                    ..Default::default()
+                },
+            );
+
+    let t0 = Topic::new("t0");
+    let t1 = Topic::new("t1");
+    assert!(gs.subscribe(&t0).unwrap());
+    // t1 exceeds max_topics (1), so Metrics::joined skips recording it.
+    assert!(gs.subscribe(&t1).unwrap());
+
+    // Registering t1 for metrics while already subscribed must record its
+    // subscribed status so metrics are accurate and unsubscribing does not
+    // panic on debug_assert_eq!(was_subscribed, 1).
+    gs.register_topics_for_metrics(vec![t1.hash()]);
+    // Calling register_topics_for_metrics a second time must be idempotent.
+    gs.register_topics_for_metrics(vec![t1.hash()]);
+
+    let mut encoded = String::new();
+    prometheus_client::encoding::text::encode(&mut encoded, &registry).unwrap();
+    assert!(
+        encoded.contains("topic_subscription_status{hash=\"t1\"} 1"),
+        "expected subscribed status 1 for t1 in metrics, got:\n{encoded}"
+    );
+
+    assert!(gs.unsubscribe(&t1));
+}
+
+#[cfg(feature = "metrics")]
+#[test]
+fn unsubscribe_after_register_topics_for_metrics_does_not_panic() {
+    use prometheus_client::registry::Registry;
+
+    let mut registry = Registry::default();
+    let cfg = crate::ConfigBuilder::default()
+        .validation_mode(crate::ValidationMode::Anonymous)
+        .build()
+        .unwrap();
+    let mut gs: crate::Behaviour =
+        crate::Behaviour::new(crate::MessageAuthenticity::Anonymous, cfg)
+            .unwrap()
+            .with_metrics(
+                &mut registry,
+                crate::MetricsConfig {
+                    max_topics: 1,
+                    ..Default::default()
+                },
+            );
+
+    let t0 = Topic::new("t0");
+    let t1 = Topic::new("t1");
+    assert!(gs.subscribe(&t0).unwrap());
+    assert!(gs.subscribe(&t1).unwrap());
+    gs.register_topics_for_metrics(vec![t1.hash()]);
+    assert!(gs.unsubscribe(&t1));
+}
+
